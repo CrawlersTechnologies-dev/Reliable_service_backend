@@ -12,7 +12,7 @@ import { casesDueWithin, retentionDays } from '../services/retention.js';
 import { ah, badRequest, notFound } from '../middleware/errors.js';
 import { publicUrl, uploader } from '../middleware/upload.js';
 import { env } from '../config/env.js';
-import { CUSTOMER_PROFILES, MAX_OTHER_NAMES, OUTCOMES, PAN_RE, PINCODE_RE, QA_PARAMS, SOURCING_CHANNELS, VERIFICATION_TYPES } from '../config/verification.js';
+import { CUSTOMER_PROFILES, DOC_HOLDER_RELATIONS, MAX_OTHER_NAMES, OUTCOMES, PAN_RE, PINCODE_RE, QA_PARAMS, SOURCING_CHANNELS, VERIFICATION_TYPES } from '../config/verification.js';
 import { cleanFindings, coordsFromLink, deadlineFor, tabFilter } from '../utils/caseState.js';
 import { caseOut } from '../utils/serialize.js';
 import { sampleFindings } from '../demo/demoData.js';
@@ -40,6 +40,8 @@ const legBody = z
     executiveId: z.string().optional().default(''),
     documentName: z.string().trim().max(80).optional().default(''),
     documentNo: z.string().trim().max(80).optional().default(''),
+    holderName: z.string().trim().max(120).optional().default(''),
+    holderRelation: z.union([z.enum(DOC_HOLDER_RELATIONS), z.literal('')]).optional().default(''),
     contactPerson: z.string().trim().max(20).optional().default(''),
     // internal checks (Document check) can be filled in while creating the case
     findings: z.record(z.any()).optional().default({}),
@@ -285,7 +287,18 @@ r.post(
   }),
 );
 
-// PATCH /api/cases/:id/legs/:legId/assign  { executiveId }
+// Moves a field verification to the office ("Internal"): the executive loses it at once —
+// it leaves their app list and they can no longer submit it. Admin / OL then add the details.
+async function moveToInternal(leg, user) {
+  if (!leg.executive) return;
+  const from = await User.findById(leg.executive, { name: 1, role: 1 });
+  leg.transfers.push({ from: from ? actor(from) : null, to: { name: 'Internal', role: 'INTERNAL' }, by: actor(user), at: new Date() });
+  leg.executive = null;
+  leg.closedInternally = { by: actor(user), at: new Date() };
+  if (leg.rework && !leg.rework.resolvedAt) leg.rework.resolvedAt = new Date();
+}
+
+// PATCH /api/cases/:id/legs/:legId/assign  { executiveId }  — executiveId 'INTERNAL' = close it in the office
 r.patch(
   '/:id/legs/:legId/assign',
   ah(async (req, res) => {
@@ -294,6 +307,13 @@ r.patch(
     const leg = legOf(c, req.params.legId);
     if (VERIFICATION_TYPES[leg.type].internal) throw badRequest('This verification is handled internally — it has no executive.');
     if (leg.status === 'SUBMITTED') throw badRequest('This verification is already submitted.');
+    if (c.outcome) throw badRequest('This case is already closed.');
+    if (executiveId === 'INTERNAL') {
+      await moveToInternal(leg, req.user);
+      c.refreshState();
+      await c.save();
+      return res.json({ case: caseOut(c) });
+    }
     const to = await activeExecutive(executiveId);
     if (String(leg.executive) === String(to._id)) return res.json({ case: caseOut(c) });
     const from = leg.executive ? await User.findById(leg.executive, { name: 1, role: 1 }) : null;
@@ -301,10 +321,35 @@ r.patch(
     // only the current executive is shown on the case, the app and the report
     leg.transfers.push({ from: from ? actor(from) : null, to: actor(to), by: actor(req.user), at: new Date() });
     leg.executive = to._id;
+    leg.closedInternally = null;
     leg.status = 'ASSIGNED';
     leg.startedAt = null;
     leg.startPoint = undefined;
     c.refreshState();
+    await c.save();
+    res.json({ case: caseOut(c) });
+  }),
+);
+
+// PATCH /api/cases/:id/legs/:legId/document  { documentNo, holderName, holderRelation }  (admin + OL)
+r.patch(
+  '/:id/legs/:legId/document',
+  ah(async (req, res) => {
+    const body = z
+      .object({
+        documentNo: z.string().trim().max(80).optional().default(''),
+        holderName: z.string().trim().max(120).optional().default(''),
+        holderRelation: z.union([z.enum(DOC_HOLDER_RELATIONS), z.literal('')]).optional().default(''),
+      })
+      .parse(req.body);
+    const c = await loadCase(req.params.id);
+    const leg = legOf(c, req.params.legId);
+    if (!VERIFICATION_TYPES[leg.type].isDocument) throw badRequest('Only document checks have these details.');
+    Object.assign(leg, body);
+    if (VERIFICATION_TYPES[leg.type].internal) {
+      leg.findings = { ...(leg.findings || {}), documentNo: body.documentNo };
+      c.markModified('legs');
+    }
     await c.save();
     res.json({ case: caseOut(c) });
   }),
@@ -340,6 +385,7 @@ r.post(
     const { findings, missing } = cleanFindings(t, body.findings, { partial: true });
     if (missing.length) throw badRequest(`Please check: ${missing.join(', ')}`, { missing });
     if (!Object.keys(findings).length && !body.remarks) throw badRequest('Enter the details or remarks before completing.');
+    if (leg.status !== 'SUBMITTED') await moveToInternal(leg, req.user);
     const now = new Date();
     leg.findings = findings;
     leg.manualRemarks = body.remarks;

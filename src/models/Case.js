@@ -47,6 +47,11 @@ const legSchema = new Schema(
     // null for internal legs (e.g. Bank statement) handled by Admin / OL
     executive: { type: Schema.Types.ObjectId, ref: 'User', default: null, index: true },
     transfers: { type: [transferSchema], default: [] },
+    // operations took the visit back from the executive ("Internal") — it left the executive's app
+    closedInternally: { type: new Schema({ by: actorRef, at: Date }, { _id: false }), default: null },
+    // executive accepted it from the "New case on your route" alert
+    acceptedAt: { type: Date, default: null },
+    acceptedOnRoute: { type: Boolean, default: false },
     // set when Admin / OL fill the details themselves instead of a field visit
     manual: { type: Boolean, default: false },
     manualRemarks: { type: String, default: '' },
@@ -77,6 +82,8 @@ const legSchema = new Schema(
     // Document verification only
     documentName: { type: String, default: '' },
     documentNo: { type: String, default: '' }, // entered by operations
+    holderName: { type: String, default: '' }, // whose document (entered by operations)
+    holderRelation: { type: String, default: '' }, // Applicant / Co-applicant / Guarantor
     attachments: { type: [fileSchema], default: [] },
     contactPerson: { type: String, default: '' },
   },

@@ -4,7 +4,7 @@ import { deleteAtOf } from '../services/retention.js';
 
 const id = (x) => (x ? String(x._id ?? x) : null);
 const iso = (d) => (d ? new Date(d).toISOString() : null);
-const actor = (a) => (a?.id ? { id: id(a.id), name: a.name, role: a.role } : null);
+const actor = (a) => (a?.id || a?.name ? { id: id(a.id), name: a.name, role: a.role } : null);
 
 export function userOut(u) {
   return {
@@ -70,6 +70,9 @@ export function legOut(l) {
     contact: l.contact,
     trigger: l.trigger,
     executiveId: id(l.executive),
+    closedInternally: l.closedInternally?.at ? { by: actor(l.closedInternally.by), at: iso(l.closedInternally.at) } : null,
+    acceptedAt: iso(l.acceptedAt),
+    acceptedOnRoute: !!l.acceptedOnRoute,
     internal: !!VERIFICATION_TYPES[l.type]?.internal,
     manual: !!l.manual,
     manualRemarks: l.manualRemarks || '',
@@ -90,6 +93,8 @@ export function legOut(l) {
     editedAt: iso(l.editedAt),
     documentName: l.documentName,
     documentNo: l.documentNo || '',
+    holderName: l.holderName || '',
+    holderRelation: l.holderRelation || '',
     attachments: (l.attachments || []).map((a) => ({ name: a.name, type: a.type, size: a.size, url: a.url })),
     contactPerson: l.contactPerson,
   };

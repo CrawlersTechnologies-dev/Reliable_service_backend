@@ -235,6 +235,31 @@ const fd = await call('POST', '/api/cases', { token: olToken, body: { ...DETAILS
 check('document check can be allocated to a field executive', fd.status === 201 && fd.data.case.legs[0].executiveId === exec.data.user.id && !fd.data.case.legs[0].internal, JSON.stringify(fd.data).slice(0, 300));
 check('document check without an executive is refused', (await call('POST', '/api/cases', { token: olToken, body: { ...DETAILS, bankId: bank.data.bank.id, customerName: `Smoke Field Doc2 ${tag}`, product: 'Home Loan', contact: '9876543210', tatType: 'LOCAL', legs: [{ type: 'DOCUMENT', documentName: 'RTC' }] } })).status === 400);
 
+// one customer case with 2 activities → grouped in the app; a visit closed internally leaves the app at once
+const gc = await call('POST', '/api/cases', {
+  token: olToken,
+  body: {
+    ...DETAILS, bankId: bank.data.bank.id, customerName: `Smoke Group ${tag}`, product: 'Home Loan', contact: '9876543210', tatType: 'LOCAL',
+    legs: [
+      { type: 'RESIDENCE', address: 'No 5, Hubballi', pincode: '580021', executiveId: exec.data.user.id },
+      { type: 'DOCUMENT', documentName: 'Salary Certificate', documentNo: 'SC-1', holderName: 'Smoke Holder', holderRelation: 'Applicant', executiveId: exec.data.user.id },
+    ],
+  },
+});
+check('document holder + relationship saved', gc.status === 201 && gc.data.case.legs[1].holderRelation === 'Applicant', JSON.stringify(gc.data).slice(0, 300));
+const gList = await call('GET', '/api/executive/legs', { token: ex });
+const gMine = (gList.data.items || []).filter((i) => i.caseId === gc.data.case?.id);
+check('app receives all activities of the case (caseLegs)', gMine.length === 2 && gMine[0].caseLegs?.length === 2, JSON.stringify(gMine).slice(0, 300));
+const gLeg = gc.data.case?.legs[0];
+const gClosed = await call('PATCH', `/api/cases/${gc.data.case?.id}/legs/${gLeg?.id}/assign`, { token: olToken, body: { executiveId: 'INTERNAL' } });
+check('OL closes a field visit internally', gClosed.status === 200 && gClosed.data.case.legs[0].executiveId === null && !!gClosed.data.case.legs[0].closedInternally, JSON.stringify(gClosed.data).slice(0, 300));
+const gList2 = await call('GET', '/api/executive/legs', { token: ex });
+check('it disappears from the executive app', !(gList2.data.items || []).some((i) => i.leg.id === gLeg?.id));
+check('executive can no longer start / submit it (410)', (await call('POST', `/api/executive/legs/${gLeg?.id}/start`, { token: ex, body: {} })).status === 410);
+check('executive accepts the other activity (route alert)', (await call('POST', `/api/executive/legs/${gc.data.case?.legs[1].id}/accept`, { token: ex, body: { onRoute: true } })).status === 200);
+const gManual = await call('POST', `/api/cases/${gc.data.case?.id}/legs/${gLeg?.id}/manual`, { token: olToken, body: { remarks: 'Checked in the office' } });
+check('OL adds the details for the internal visit', gManual.status === 200 && gManual.data.case.legs[0].status === 'SUBMITTED', JSON.stringify(gManual.data).slice(0, 300));
+
 // attendance (operational leads) and Discussion chat
 check('OL checks in', (await call('POST', '/api/attendance/check-in', { token: olToken, body: {} })).status === 201);
 check('second check-in the same day is refused', (await call('POST', '/api/attendance/check-in', { token: olToken, body: {} })).status === 400);

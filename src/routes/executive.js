@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { Case } from '../models/Case.js';
 import { Bank } from '../models/Bank.js';
 import { LoginSession } from '../models/LoginSession.js';
-import { ah, badRequest, notFound } from '../middleware/errors.js';
+import { ApiError, ah, badRequest, notFound } from '../middleware/errors.js';
 import { publicUrl, uploader } from '../middleware/upload.js';
 import { VERIFICATION_TYPES } from '../config/verification.js';
 import { cleanFindings, tatState } from '../utils/caseState.js';
@@ -17,10 +17,19 @@ const r = Router();
 const REQUIRED_PHOTOS = 4; // slots 0-3 are mandatory, 4-5 are extras
 export const NOT_TRACED_PHOTOS = 3; // untraceable / refused: 1 location photo required, up to 3
 
+// 410 = the office took the visit back (closed internally / moved to another executive / case closed):
+// the app removes it from the list and tells the executive.
+const gone = (msg) => new ApiError(410, msg, { code: 'VISIT_WITHDRAWN' });
 async function myLeg(req) {
   const c = await Case.findOne({ 'legs._id': req.params.legId });
   const leg = c?.legs.id(req.params.legId);
-  if (!leg || String(leg.executive) !== String(req.user._id)) throw notFound('Verification not found.');
+  if (!leg) throw notFound('Verification not found.');
+  if (String(leg.executive) !== String(req.user._id)) {
+    const wasMine = (leg.transfers || []).some((t) => String(t.from?.id) === String(req.user._id));
+    if (!wasMine) throw notFound('Verification not found.');
+    throw gone(leg.closedInternally?.at ? 'This visit was closed internally by the office. You do not need to do it.' : 'This visit was moved to another executive by the office.');
+  }
+  if (c.outcome) throw gone('This case is already closed by the office.');
   return { c, leg };
 }
 const point = (body) => ({ lat: body.lat != null ? String(body.lat) : '', lng: body.lng != null ? String(body.lng) : '', at: new Date() });
@@ -37,7 +46,7 @@ r.get(
     const cases = await Case.find(
       scope === 'done'
         ? { legs: { $elemMatch: { executive: me, status: 'SUBMITTED', submittedAt: { $gte: since } } } }
-        : { legs: { $elemMatch: { executive: me, status: { $ne: 'SUBMITTED' } } } },
+        : { outcome: null, legs: { $elemMatch: { executive: me, status: { $ne: 'SUBMITTED' } } } },
     ).sort({ deadlineAt: 1 });
     const inRework = (l) => !!l.rework && !l.rework.resolvedAt;
     const wanted = (l) =>
@@ -50,12 +59,31 @@ r.get(
         .filter(wanted)
         .map((l) => ({
           ...executiveLegOut(c, l, banks[String(c.bank)]),
+          // all my activities of this customer case (the app shows them under one case)
+          caseLegs: c.legs
+            .filter((x) => String(x.executive) === String(me))
+            .map((x) => ({ id: String(x._id), type: x.type, status: x.status, documentName: x.documentName || '', submittedAt: x.submittedAt ? x.submittedAt.toISOString() : null })),
           tat: tatState({ deadlineAt: c.deadlineAt, stopAt: l.submittedAt, now }),
           overdueMs: Math.max(0, now - c.deadlineAt.getTime()),
         })),
     );
     items.sort((a, b) => b.overdueMs - a.overdueMs || a.deadlineAt.localeCompare(b.deadlineAt));
     res.json({ items, fields: VERIFICATION_TYPES });
+  }),
+);
+
+// POST /api/executive/legs/:legId/accept  { lat, lng, onRoute }  — accepted from the "New case on your route" alert
+r.post(
+  '/legs/:legId/accept',
+  ah(async (req, res) => {
+    const { c, leg } = await myLeg(req);
+    if (leg.status === 'SUBMITTED') throw badRequest('Already submitted.');
+    if (!leg.acceptedAt) {
+      leg.acceptedAt = new Date();
+      leg.acceptedOnRoute = req.body?.onRoute !== false;
+      await c.save();
+    }
+    res.json({ ok: true, acceptedAt: leg.acceptedAt });
   }),
 );
 
