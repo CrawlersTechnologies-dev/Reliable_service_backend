@@ -31,6 +31,16 @@ const transferSchema = new Schema(
   { _id: false },
 );
 
+// Share Case: the registered third person doing the visit for its owner (see utils/shareRules.js).
+const shareSchema = new Schema(
+  { owner: { type: Schema.Types.ObjectId, ref: 'User' }, to: actorRef, by: actorRef, at: Date },
+  { _id: false },
+);
+const shareLogSchema = new Schema(
+  { action: { type: String, enum: ['SHARED', 'REASSIGNED', 'ENDED'] }, from: actorRef, to: actorRef, by: actorRef, at: Date },
+  { _id: false },
+);
+
 const legSchema = new Schema(
   {
     type: { type: String, enum: Object.keys(VERIFICATION_TYPES), required: true },
@@ -47,14 +57,17 @@ const legSchema = new Schema(
     // null for internal legs (e.g. Bank statement) handled by Admin / OL
     executive: { type: Schema.Types.ObjectId, ref: 'User', default: null, index: true },
     transfers: { type: [transferSchema], default: [] },
+    share: { type: shareSchema, default: null },
+    shareLog: { type: [shareLogSchema], default: [] }, // admin / OL only
     // operations took the visit back from the executive ("Internal") — it left the executive's app
     closedInternally: { type: new Schema({ by: actorRef, at: Date }, { _id: false }), default: null },
     // executive accepted it from the "New case on your route" alert
     acceptedAt: { type: Date, default: null },
     acceptedOnRoute: { type: Boolean, default: false },
-    // set when Admin / OL fill the details themselves instead of a field visit
+    // Admin / OL filled the details themselves instead of a field visit (completedBy = who)
     manual: { type: Boolean, default: false },
     manualRemarks: { type: String, default: '' },
+    // also set when a third person did the visit for the executive
     completedBy: { type: actorRef, default: null },
     status: { type: String, enum: ['ASSIGNED', 'IN_PROGRESS', 'SUBMITTED'], default: 'ASSIGNED' },
     startedAt: { type: Date, default: null },
@@ -157,6 +170,7 @@ const caseSchema = new Schema(
 );
 
 caseSchema.index({ 'legs.executive': 1, status: 1 });
+caseSchema.index({ 'legs.share.to.id': 1 });
 caseSchema.index({ createdAt: -1 });
 
 // Call after any leg/outcome change.

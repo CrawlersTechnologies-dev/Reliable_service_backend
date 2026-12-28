@@ -14,6 +14,7 @@ import { publicUrl, uploader } from '../middleware/upload.js';
 import { env } from '../config/env.js';
 import { CUSTOMER_PROFILES, DOC_HOLDER_RELATIONS, MAX_OTHER_NAMES, OUTCOMES, PAN_RE, PINCODE_RE, QA_PARAMS, SOURCING_CHANNELS, VERIFICATION_TYPES } from '../config/verification.js';
 import { cleanFindings, coordsFromLink, deadlineFor, tabFilter } from '../utils/caseState.js';
+import { activeShare, endShare, resetVisit, setShare } from '../utils/shareRules.js';
 import { caseOut } from '../utils/serialize.js';
 import { sampleFindings } from '../demo/demoData.js';
 
@@ -97,6 +98,13 @@ async function activeExecutive(id) {
   if (!e) throw badRequest('Selected executive does not exist.');
   if (e.status !== 'Active') throw badRequest(`${e.name} is ${e.status.toLowerCase()} and cannot be assigned.`);
   return e;
+}
+
+// Only a registered, active third person can ever be given a case.
+export async function activeThirdPerson(id) {
+  const t = await User.findOne({ _id: id, role: 'THIRD_PERSON', status: 'Active' });
+  if (!t) throw badRequest('Choose a registered third person.');
+  return t;
 }
 
 // GET /api/cases?tab=&bankId=&type=&executiveId=&tatType=&outcome=&from=&to=&q=&limit=
@@ -293,6 +301,7 @@ async function moveToInternal(leg, user) {
   if (!leg.executive) return;
   const from = await User.findById(leg.executive, { name: 1, role: 1 });
   leg.transfers.push({ from: from ? actor(from) : null, to: { name: 'Internal', role: 'INTERNAL' }, by: actor(user), at: new Date() });
+  endShare(leg, actor(user));
   leg.executive = null;
   leg.closedInternally = { by: actor(user), at: new Date() };
   if (leg.rework && !leg.rework.resolvedAt) leg.rework.resolvedAt = new Date();
@@ -320,11 +329,37 @@ r.patch(
     // history is kept for admin / OL; the old executive no longer sees the case and
     // only the current executive is shown on the case, the app and the report
     leg.transfers.push({ from: from ? actor(from) : null, to: actor(to), by: actor(req.user), at: new Date() });
+    endShare(leg, actor(req.user));
     leg.executive = to._id;
     leg.closedInternally = null;
-    leg.status = 'ASSIGNED';
-    leg.startedAt = null;
-    leg.startPoint = undefined;
+    resetVisit(leg);
+    c.refreshState();
+    await c.save();
+    res.json({ case: caseOut(c) });
+  }),
+);
+
+// PATCH /api/cases/:id/legs/:legId/share  { thirdPersonId }   (admin)
+// Moves a shared visit to another registered third person; '' gives it back to its officer, who owns it throughout.
+r.patch(
+  '/:id/legs/:legId/share',
+  requireRole('ADMIN'),
+  ah(async (req, res) => {
+    const { thirdPersonId } = z.object({ thirdPersonId: z.string() }).parse(req.body);
+    const c = await loadCase(req.params.id);
+    const leg = legOf(c, req.params.legId);
+    const share = activeShare(leg);
+    if (!share) throw badRequest('This verification is not shared with anyone.');
+    if (leg.status === 'SUBMITTED') throw badRequest('This verification is already submitted.');
+    if (c.outcome) throw badRequest('This case is already closed.');
+    if (thirdPersonId) {
+      const to = await activeThirdPerson(thirdPersonId);
+      if (String(share.to.id) === String(to._id)) throw badRequest(`${to.name} already has this verification.`);
+      setShare(leg, actor(to), actor(req.user));
+    } else {
+      endShare(leg, actor(req.user));
+    }
+    resetVisit(leg);
     c.refreshState();
     await c.save();
     res.json({ case: caseOut(c) });
@@ -423,7 +458,8 @@ r.patch(
   }),
 );
 
-// POST /api/cases/:id/legs/:legId/rework  { reason }   (admin + OL) — send a submitted visit back to the executive
+// POST /api/cases/:id/legs/:legId/rework  { reason }   (admin + OL) — send a submitted visit back
+// to whoever did it: the executive, or the third person it is shared with.
 r.post(
   '/:id/legs/:legId/rework',
   ah(async (req, res) => {
@@ -434,6 +470,8 @@ r.post(
     if (VERIFICATION_TYPES[leg.type].internal || leg.manual) throw badRequest('This verification was handled in the office — edit it instead.');
     if (leg.status !== 'SUBMITTED') throw badRequest('Only a submitted verification can be sent back.');
     leg.rework = { reason, by: actor(req.user), at: new Date(), count: (leg.rework?.count || 0) + 1, resolvedAt: null };
+    const share = activeShare(leg);
+    if (share && !(await User.exists({ _id: share.to.id, status: 'Active' }))) endShare(leg, actor(req.user));
     leg.status = 'IN_PROGRESS';
     leg.submittedAt = null;
     c.refreshState();
@@ -508,6 +546,7 @@ r.post(
       const t = VERIFICATION_TYPES[leg.type];
       leg.status = 'SUBMITTED';
       leg.submittedAt = now;
+      leg.completedBy = activeShare(leg)?.to ?? null;
       leg.findings = sampleFindings(leg.type);
       leg.photos = t.photos.slice(0, 5).map((label, slot) => ({ slot, label, url: '/uploads/demo/placeholder.svg', takenAt: now }));
     }

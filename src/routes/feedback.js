@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { Case } from '../models/Case.js';
 import { Bank } from '../models/Bank.js';
 import { User } from '../models/User.js';
+import { activeShare } from '../utils/shareRules.js';
 import { ah, badRequest, conflict, notFound } from '../middleware/errors.js';
 
 const r = Router();
@@ -30,7 +31,7 @@ r.get(
       caseNo: c.caseNo,
       customerName: c.customerName,
       bankName: bank?.name,
-      executives: c.legs.filter((l) => l.executive).map((l) => ({ type: l.type, name: nameOf[String(l.executive)] })),
+      executives: c.legs.filter((l) => l.executive).map((l) => ({ type: l.type, name: activeShare(l)?.to.name || nameOf[String(l.executive)] })),
       alreadySubmitted: !!c.feedback?.submittedAt,
       visitStarted: c.legs.some((l) => l.status !== 'ASSIGNED'),
     });

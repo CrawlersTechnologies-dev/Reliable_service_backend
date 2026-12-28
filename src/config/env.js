@@ -26,6 +26,10 @@ export const env = {
   maxUploadBytes: Number(process.env.MAX_UPLOAD_MB || 10) * 1024 * 1024,
   // closed cases (with their photos / documents) are deleted this many days after closing; 0 = never
   caseRetentionDays: Math.max(0, Number(process.env.CASE_RETENTION_DAYS ?? 90)),
+  // a shared case not started within this many hours is flagged to Admin for reassignment; 0 = never flag
+  shareActionHours: Math.max(0, Number(process.env.SHARE_ACTION_HOURS ?? 4)),
+  // used when an operational lead is created without an email ID, e.g. ol-003@reliable.local
+  staffIdDomain: (process.env.STAFF_ID_DOMAIN || 'reliable.local').trim().toLowerCase(),
   demoTools: !isProd && process.env.ENABLE_DEMO_TOOLS === 'true',
 };
 

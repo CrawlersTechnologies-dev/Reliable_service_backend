@@ -41,28 +41,31 @@ npm test      # unit tests: TAT, case status, questionnaire validation
 npm run smoke # end-to-end: creates a test bank/OL/executive/case and walks the full flow
 ```
 
-`smoke` prints ✓ / ✗ for ~30 checks: role permissions, combined case, executive submit with photos,
+`smoke` prints ✓ / ✗ for ~120 checks: role permissions, combined case, executive submit with photos,
 case → QA pending → closed, feedback link once-only, sampling login visits, bank filter.
 It leaves "Smoke …" records behind — run it on a test database.
 
 ## 3. Roles
 
-| | Admin | OL | Executive (app) |
-|---|---|---|---|
-| Sign in to web panel | ✓ | ✓ | ✗ |
-| Sign in to mobile app | ✗ | ✗ | ✓ |
-| Banks | create / edit | view | — |
-| Operational leads | create / edit / reset password | — | — |
-| Field executives | create / edit / reset password | view | — |
-| Create cases, reassign, upload documents | ✓ | ✓ | — |
-| Set final status (+ve / -ve / Risk / CNV / Refer) | ✓ | ✓ | — |
-| See feedback link | ✓ | ✓ | never sent |
-| Own assigned verifications, start / submit visit | — | — | ✓ |
+| | Admin | OL | Executive (app) | Third person (app) |
+|---|---|---|---|---|
+| Sign in to web panel | ✓ | ✓ | ✗ | ✗ |
+| Sign in to mobile app | ✗ | ✗ | ✓ | ✓ |
+| Banks | create / edit | view | — | — |
+| Operational leads | create / edit / reset password | — | — | — |
+| Field executives | create / edit / reset password | view | — | — |
+| Create cases, reassign, upload documents | ✓ | ✓ | — | — |
+| Set final status (+ve / -ve / Risk / CNV / Refer) | ✓ | ✓ | — | — |
+| See feedback link | ✓ | ✓ | never sent | never sent |
+| Third persons | create / edit / reset password | — | names, for the Share Case dropdown | — |
+| Share a case with a third person | — | — | own cases | — |
+| Move a shared case to another third person | ✓ | — | — | — |
+| Own assigned verifications, start / submit visit | — | — | ✓ | only visits shared with them |
 
 Enforced in `src/app.js` (route groups) and `requireRole(...)` inside the routes.
 Every request re-checks the user's status, so **suspending** someone signs them out immediately.
 
-New OLs / executives get a **temporary password** shown once to the admin
+There is no self-registration. New OLs / executives / third persons get a **temporary password** shown once to the admin
 (Admin → Operational leads / Field executives → Add). "Reset password" in the edit dialog issues a new one.
 
 ## 4. Endpoints
@@ -78,15 +81,18 @@ POST   /api/auth/change-password  { currentPassword, newPassword }
 
 # panel (admin + OL)
 GET    /api/banks                 POST /api/banks (admin)          PATCH /api/banks/:id (admin)
-GET    /api/users?role=OL|EXECUTIVE                                 (OL: EXECUTIVE only)
+GET    /api/users?role=OL|EXECUTIVE|THIRD_PERSON                                 (OL: EXECUTIVE only)
 GET    /api/users/next-id?role=   POST /api/users (admin) → { user, tempPassword }   (dob + pincode required; executives also take companyName, reportingManagerId = an OL)
 GET    /api/users/birthdays?days=7                                  birthdays today / next N days, all roles
+                                  third person: { role: 'THIRD_PERSON', name, email, mobile } only (ID TP-001… set by server)
+                                  OL email: real, company-style (ops1@reliable, ops.hubli), or blank = <employee id>@STAFF_ID_DOMAIN
 PATCH  /api/users/:id (admin)     POST /api/users/:id/reset-password (admin) → { tempPassword }
 GET    /api/cases?tab=all|in-tat|out-of-tat|qa|closed&bankId=&type=&executiveId=&tatType=&outcome=&from=&to=&q=
 GET    /api/cases/:id
 POST   /api/cases                 (date, case no., deadline, feedback token set by server)
 POST   /api/cases/:id/legs/:legId/attachments   multipart "files" (document verification)
 PATCH  /api/cases/:id/legs/:legId/assign        { executiveId }   (keeps transfer history for admin / OL)
+PATCH  /api/cases/:id/legs/:legId/share         { thirdPersonId } (admin) move a shared visit to another third person; '' = back to its officer
 PATCH  /api/cases/:id/tat-reason                { text }          why the case crossed its TAT
 POST   /api/cases/:id/legs/:legId/manual        { findings, remarks }  Admin / OL fill details & mark completed
 PATCH  /api/cases/:id/holidays                 { holidays: [{ date, note }] }  each holiday adds 24 h to the TAT
@@ -110,8 +116,12 @@ GET    /api/cases/retention?days=7   (admin) closed cases due for automatic dele
 GET    /api/public/feedback/:token
 POST   /api/public/feedback/:token   { rating, noMoney, noPhotos, noLoanPush, professional, comments?, respondentName? }
 
-# executive app
-GET    /api/executive/legs?scope=open|rework|done   overdue first, with TAT state
+# mobile app (executives; third persons only see legs, start, submit, attempt, accept for visits shared with them)
+GET    /api/executive/legs?scope=todo|overdue|rework|done   each item has list: TODO | OVERDUE | REWORK | DONE
+                                                scope=open = todo + overdue together (older app versions)
+GET    /api/executive/third-persons             (executive) Share Case dropdown { id, name, mobile, employeeId }
+POST   /api/executive/cases/:caseId/share       (executive) { thirdPersonId, legIds? }   default: all my visits of the case not started yet
+POST   /api/executive/cases/:caseId/unshare     (executive) { legIds? }   until the third person starts
 POST   /api/executive/legs/:legId/start         { lat, lng }
 POST   /api/executive/legs/:legId/submit        multipart: findings (JSON), lat, lng,
                                                 photo0…photo5 (0–3 required), photoN_lat / photoN_lng
@@ -137,6 +147,14 @@ Errors always come back as `{ "error": "message" }` with a 4xx / 5xx status.
   verification handled in the office.
 - **Transfers**: reassigning keeps `legs[].transfers` (from / to / by / at) for admin / OL only. The executive
   app and the bank report show only the current executive.
+- **Share Case**: the officer stays the owner (`legs[].executiveId`); `legs[].share` names the third person
+  doing it and `legs[].completedBy` who did it. A share is only possible with a registered, active third person, and
+  they are checked again on every request. It ends when the officer takes it back, the office moves the visit, or the
+  third person is removed (open visits return to the officer). While shared, the officer cannot start or submit it (409 `VISIT_SHARED`).
+- **Late shares**: a shared visit not started within `SHARE_ACTION_HOURS` (default 4) of sharing is flagged to Admin
+  (`share.actionBy`). Changing the setting applies to shares already made.
+- **To Do / Overdue / Re-work** in the app: a visit is in exactly one list. To Do becomes Overdue at midnight (IST) after
+  the day the case was created; each holiday adds a day. This is separate from the 8 h / 24 h TAT.
 - **Lat / long** are read from the pasted Google Maps link; there are no separate fields.
 - **Questionnaire** fields and dropdowns come from `src/config/verification.js` (copied from the panel —
   keep both files the same). Submitted answers are checked against it: unknown keys are dropped,

@@ -1,12 +1,12 @@
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
-import { User } from '../models/User.js';
+import { APP_ROLES, User } from '../models/User.js';
 import { ApiError, forbidden } from './errors.js';
 
 export function signToken(user, sessionId) {
   const payload = { sub: String(user._id), role: user.role };
   if (sessionId) payload.sid = String(sessionId);
-  return jwt.sign(payload, env.jwtSecret, { expiresIn: user.role === 'EXECUTIVE' ? env.jwtExecExpiresIn : env.jwtExpiresIn });
+  return jwt.sign(payload, env.jwtSecret, { expiresIn: APP_ROLES.includes(user.role) ? env.jwtExecExpiresIn : env.jwtExpiresIn });
 }
 
 // Verifies the Bearer token and loads the user. Re-checks status on every request,

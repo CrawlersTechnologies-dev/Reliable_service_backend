@@ -1,7 +1,9 @@
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 
-export const ROLES = ['ADMIN', 'OL', 'EXECUTIVE'];
+export const ROLES = ['ADMIN', 'OL', 'EXECUTIVE', 'THIRD_PERSON'];
+// these sign in to the mobile app only; everyone else uses the web panel
+export const APP_ROLES = ['EXECUTIVE', 'THIRD_PERSON'];
 export const USER_STATUS = ['Active', 'Inactive', 'Suspended', 'Deleted'];
 
 const userSchema = new mongoose.Schema(
@@ -10,6 +12,7 @@ const userSchema = new mongoose.Schema(
     employeeId: { type: String, required: true, unique: true, trim: true, uppercase: true },
     name: { type: String, required: true, trim: true },
     mobile: { type: String, required: true, trim: true },
+    // sign-in ID — operational leads may have a company-style ID instead of a real email
     email: { type: String, required: true, unique: true, trim: true, lowercase: true },
     altMobile: { type: String, trim: true, default: '' },
     address: { type: String, trim: true, default: '' },

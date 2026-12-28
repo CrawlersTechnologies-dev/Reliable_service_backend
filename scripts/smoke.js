@@ -178,6 +178,79 @@ const leg0 = moved.data.case?.legs[0];
 check('transfer: only the new executive is assigned, history kept', leg0?.executiveId === ex2.data.user?.id && leg0?.transfers.length === 1 && leg0.transfers[0].from.id === exec.data.user.id, JSON.stringify(moved.data).slice(0, 300));
 check('TAT reason refused while within TAT', (await call('PATCH', `/api/cases/${tc.data.case?.id}/tat-reason`, { token: olToken, body: { text: 'x' } })).status === 400);
 
+// Share Case: registered third persons only, one case only, officer stays the owner
+const app = (email, password) => call('POST', '/api/auth/login', { body: { email, password, app: 'executive' } });
+const addThird = (n, mobile) => call('POST', '/api/users', { token: admin, body: { role: 'THIRD_PERSON', name: `Smoke Third ${n} ${tag}`, email: `smoke.t${n}.${tag}@test.in`, mobile } });
+const [t1, t2] = [await addThird(1, '9000000021'), await addThird(2, '9000000022')];
+check('admin adds third persons with name, email and mobile only', t1.status === 201 && !!t1.data.tempPassword && /^TP-\d+$/.test(t1.data.user.employeeId) && t2.status === 201, JSON.stringify(t1.data));
+check('OL cannot add a third person', (await call('POST', '/api/users', { token: olToken, body: { role: 'THIRD_PERSON', name: 'Nope', email: `no.${tag}@test.in`, mobile: '9000000029' } })).status === 403);
+check('nobody can register themselves', (await call('POST', '/api/users', { body: { role: 'THIRD_PERSON', name: 'Nope', email: `no.${tag}@test.in`, mobile: '9000000029' } })).status === 401);
+const [id1, id2] = [t1.data.user?.id, t2.data.user?.id];
+check('third person is blocked from the web panel', (await call('POST', '/api/auth/login', { body: { email: t1.data.user?.email, password: t1.data.tempPassword } })).status === 403);
+const third1 = (await app(t1.data.user?.email, t1.data.tempPassword)).data.token;
+const third2 = (await app(t2.data.user?.email, t2.data.tempPassword)).data.token;
+check('third persons sign in to the app', !!third1 && !!third2);
+const fx = (await app(ex2.data.user.email, ex2.data.tempPassword)).data.token;
+const mkCase = async (name, executiveId, n = 1) =>
+  (await call('POST', '/api/cases', { token: olToken, body: { ...DETAILS, bankId: bank.data.bank.id, customerName: `${name} ${tag}`, product: 'Home Loan', contact: '9876543210', tatType: 'LOCAL', legs: Array.from({ length: n }, (_, i) => ({ type: 'RESIDENCE', address: `No ${i + 1}, Hubballi`, pincode: '580021', executiveId })) } })).data.case;
+const sc = await mkCase('Smoke Shared', ex2.data.user.id, 2);
+await mkCase('Smoke Private', ex2.data.user.id);
+const [sleg0, sleg1] = sc.legs;
+const seen = async (token, scope = 'open') => (await call('GET', `/api/executive/legs?scope=${scope}`, { token })).data.items || [];
+const share = (token, body, caseId = sc.id) => call('POST', `/api/executive/cases/${caseId}/share`, { token, body });
+check('dropdown lists registered third persons', (await call('GET', '/api/executive/third-persons', { token: fx })).data.items?.some((p) => p.id === id1));
+check('third person cannot open the dropdown, banks or sampling', (await Promise.all(['third-persons', 'banks', 'sampling'].map((p) => call('GET', `/api/executive/${p}`, { token: third1 })))).every((x) => x.status === 403));
+check('sharing with someone who is not a third person is refused', (await share(fx, { thirdPersonId: exec.data.user.id })).status === 400);
+check("another executive cannot share this officer's case", (await share(ex, { thirdPersonId: id1 })).status === 404);
+check('third person sees nothing before a case is shared', (await seen(third1)).length === 0);
+const shared = await share(fx, { thirdPersonId: id1, legIds: [sleg0.id] });
+check('officer shares one visit', shared.status === 200, JSON.stringify(shared.data));
+check('only that visit reaches the third person, with the officer named', await seen(third1).then((l) => l.length === 1 && l[0].leg.id === sleg0.id && l[0].caseLegs.length === 1 && l[0].officer.name === ex2.data.user.name));
+check('other third persons see nothing', (await seen(third2)).length === 0);
+check('officer still sees the visit, marked as shared', (await seen(fx)).find((x) => x.leg.id === sleg0.id)?.leg.share?.to.id === id1);
+check('officer cannot start it while it is shared', (await call('POST', `/api/executive/legs/${sleg0.id}/start`, { token: fx, body: {} })).status === 409);
+check("third person cannot touch the officer's other visit", (await call('POST', `/api/executive/legs/${sleg1.id}/start`, { token: third1, body: {} })).status === 404);
+check('third person cannot share it on', (await share(third1, { thirdPersonId: id2 })).status === 403);
+const back = await call('POST', `/api/executive/cases/${sc.id}/unshare`, { token: fx, body: {} });
+check('officer takes it back → gone from the third person', back.status === 200 && (await seen(third1)).length === 0 && (await call('POST', `/api/executive/legs/${sleg0.id}/start`, { token: third1, body: {} })).status === 410);
+check('officer shares the whole case', (await share(fx, { thirdPersonId: id1 })).data.legIds?.length === 2 && (await seen(third1)).length === 2);
+const re = (legId, thirdPersonId, token = admin) => call('PATCH', `/api/cases/${sc.id}/legs/${legId}/share`, { token, body: { thirdPersonId } });
+check('OL cannot reassign a shared case', (await re(sleg0.id, id2, olToken)).status === 403);
+check('admin cannot give it to someone who is not a third person', (await re(sleg0.id, exec.data.user.id)).status === 400);
+const re1 = await re(sleg0.id, id2);
+check('admin reassigns to another third person, officer stays the owner', re1.data.case?.legs[0].share.to.id === id2 && re1.data.case.legs[0].executiveId === ex2.data.user.id && !!re1.data.case.legs[0].share.actionBy, JSON.stringify(re1.data).slice(0, 200));
+check('the visit moves from one third person to the other', (await seen(third1)).length === 1 && (await seen(third2)).length === 1);
+const notTraced = new FormData();
+notTraced.append('result', 'UNTRACEABLE');
+notTraced.append('reason', 'House locked, neighbours have not seen the customer.');
+notTraced.append('photo0', png(), 'p0.png');
+await call('POST', `/api/executive/legs/${sleg0.id}/start`, { token: third2, body: { lat: '15.3', lng: '75.1' } });
+check('officer cannot take back a started visit', (await call('POST', `/api/executive/cases/${sc.id}/unshare`, { token: fx, body: { legIds: [sleg0.id] } })).status === 400);
+check('third person submits the visit', (await call('POST', `/api/executive/legs/${sleg0.id}/submit`, { token: third2, form: notTraced })).status === 200);
+const doneLeg = (await call('GET', `/api/cases/${sc.id}`, { token: admin })).data.case.legs[0];
+check('completion is credited to the third person under the officer', doneLeg.completedBy?.id === id2 && doneLeg.executiveId === ex2.data.user.id);
+const lists = await Promise.all(['todo', 'overdue', 'rework', 'done'].map((s) => seen(fx, s)));
+const allIds = lists.flat().map((x) => x.leg.id);
+check('every visit is in exactly one list', new Set(allIds).size === allIds.length && lists[3].some((x) => x.leg.id === sleg0.id) && lists[0].some((x) => x.leg.id === sleg1.id && x.list === 'TODO'));
+await call('POST', `/api/cases/${sc.id}/legs/${sleg0.id}/rework`, { token: olToken, body: { reason: 'Photo is blurred' } });
+check('re-work goes back to the third person who did it', (await seen(third2, 'rework')).length === 1);
+await call('PATCH', `/api/users/${id1}`, { token: admin, body: { status: 'Deleted' } });
+check('removing a third person returns open cases to the officer and locks them out', (await call('GET', `/api/cases/${sc.id}`, { token: admin })).data.case.legs[1].share === null && (await call('GET', '/api/executive/legs', { token: third1 })).status === 401);
+check('a removed third person cannot be chosen', (await share(fx, { thirdPersonId: id1 })).status === 400);
+await share(fx, { thirdPersonId: id2, legIds: [sleg1.id] });
+await call('PATCH', `/api/cases/${sc.id}/legs/${sleg1.id}/assign`, { token: olToken, body: { executiveId: exec.data.user.id } });
+check('moving the visit to another executive ends the share', !(await seen(third2)).some((x) => x.leg.id === sleg1.id));
+
+// Operational leads with company-style IDs
+const lead = (n, email) => call('POST', '/api/users', { token: admin, body: { role: 'OL', employeeId: `SMOL${n}-${tag}`, name: `Smoke Lead ${n}`, mobile: '9000000031', email, doj: '2026-10-01', dob: '1995-06-15', pincode: '580020' } });
+for (const [n, email] of [[2, `ops.${tag}@reliable`], [3, `ops-${tag}`], [4, '']]) {
+  const l = await lead(n, email);
+  const inn = await call('POST', '/api/auth/login', { body: { email: l.data.user?.email, password: l.data.tempPassword } });
+  check(`OL with ID "${email || '(blank → generated)'}" is created and signs in`, l.status === 201 && inn.status === 200, JSON.stringify(l.data));
+}
+check('OL ID with spaces is refused', (await lead(5, 'ops hubli')).status === 400);
+check('field executives still need a real email', (await call('POST', '/api/users', { token: admin, body: { role: 'EXECUTIVE', employeeId: `SMFZ-${tag}`, name: 'Smoke Z', mobile: '9000000032', email: `fe.${tag}`, doj: '2026-10-01', dob: '1996-03-02', pincode: '585101', address: 'Test address', location: 'Hubballi' } })).status === 400);
+
 // Daily sampling (bank-branch logins)
 const sForm = (fields, withSheet = true) => {
   const f = new FormData();

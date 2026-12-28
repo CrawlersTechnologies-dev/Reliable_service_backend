@@ -1,5 +1,8 @@
 // Shapes DB documents into the JSON the panel already uses (id instead of _id, etc.).
 import { AGENCY, VERIFICATION_TYPES } from '../config/verification.js';
+import { env } from '../config/env.js';
+import { APP_ROLES } from '../models/User.js';
+import { activeShare, shareActionBy } from './shareRules.js';
 import { deleteAtOf } from '../services/retention.js';
 
 const id = (x) => (x ? String(x._id ?? x) : null);
@@ -31,7 +34,7 @@ export function userOut(u) {
     doj: u.doj ? iso(u.doj).slice(0, 10) : '',
     status: u.status,
     photo: u.photoUrl || '',
-    mustChangePassword: u.role === 'EXECUTIVE' ? false : !!u.mustChangePassword, // executives never change their own password
+    mustChangePassword: APP_ROLES.includes(u.role) ? false : !!u.mustChangePassword, // app users never change their own password
     lastLoginAt: iso(u.lastLoginAt),
     createdAt: iso(u.createdAt),
   };
@@ -53,6 +56,12 @@ export function bankOut(b) {
   };
 }
 
+function shareOut(l) {
+  const s = activeShare(l);
+  // actionBy: not started by then → Admin reassigns
+  return s ? { to: actor(s.to), by: actor(s.by), at: iso(s.at), actionBy: iso(shareActionBy(l, env.shareActionHours)) } : null;
+}
+
 export function legOut(l) {
   const slots = VERIFICATION_TYPES[l.type]?.photos.length ?? 6;
   const photos = Array.from({ length: slots }, (_, i) => l.photos?.find((p) => p.slot === i)?.url || null);
@@ -70,6 +79,7 @@ export function legOut(l) {
     contact: l.contact,
     trigger: l.trigger,
     executiveId: id(l.executive),
+    share: shareOut(l),
     closedInternally: l.closedInternally?.at ? { by: actor(l.closedInternally.by), at: iso(l.closedInternally.at) } : null,
     acceptedAt: iso(l.acceptedAt),
     acceptedOnRoute: !!l.acceptedOnRoute,
@@ -131,10 +141,11 @@ export function caseOut(c) {
     deadlineAt: iso(c.deadlineAt),
     tatReason: c.tatReason?.text ? { text: c.tatReason.text, by: actor(c.tatReason.by), at: iso(c.tatReason.at) } : null,
     createdBy: actor(c.createdBy),
-    // transfers (reassignment history) are added for admin / OL only — never in executiveLegOut
+    // transfers and shareLog (reassignment history) are added for admin / OL only — never in executiveLegOut
     legs: c.legs.map((l) => ({
       ...legOut(l),
       transfers: (l.transfers || []).map((t) => ({ from: actor(t.from), to: actor(t.to), by: actor(t.by), at: iso(t.at) })),
+      shareLog: (l.shareLog || []).map((s) => ({ action: s.action, from: actor(s.from), to: actor(s.to), by: actor(s.by), at: iso(s.at) })),
     })),
     status: c.status,
     fieldCompletedAt: iso(c.fieldCompletedAt),

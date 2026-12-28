@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
-import { User } from '../models/User.js';
+import { APP_ROLES, User } from '../models/User.js';
 import { LoginSession } from '../models/LoginSession.js';
 import { requireAuth, signToken } from '../middleware/auth.js';
 import { ApiError, ah, badRequest } from '../middleware/errors.js';
@@ -13,7 +13,7 @@ const r = Router();
 const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many sign-in attempts. Try again in a few minutes.' } });
 
 const loginBody = z.object({
-  email: z.string().trim().email(),
+  email: z.string().trim().min(1).max(254), // operational leads may have a company-style ID
   password: z.string().min(1),
   app: z.enum(['panel', 'executive']).default('panel'),
   // executive app only — recorded in sampling logins
@@ -34,11 +34,12 @@ r.post(
     if (user.status !== 'Active') throw new ApiError(403, `This account is ${user.status.toLowerCase()}. Contact the admin.`);
 
     const panel = body.app === 'panel';
-    if (panel && user.role === 'EXECUTIVE') throw new ApiError(403, 'Field executives sign in through the mobile app.');
-    if (!panel && user.role !== 'EXECUTIVE') throw new ApiError(403, 'The mobile app is for field executives. Use the web panel.');
+    const appUser = APP_ROLES.includes(user.role);
+    if (panel && appUser) throw new ApiError(403, `${user.role === 'EXECUTIVE' ? 'Field executives' : 'Third persons'} sign in through the mobile app.`);
+    if (!panel && !appUser) throw new ApiError(403, 'The mobile app is for field executives. Use the web panel.');
 
     let sessionId = null;
-    if (!panel) {
+    if (user.role === 'EXECUTIVE') {
       // close any session left open (app killed, phone switched off…)
       await LoginSession.updateMany({ executive: user._id, logoutAt: null }, { logoutAt: new Date() });
       const s = await LoginSession.create({
@@ -70,7 +71,7 @@ r.get('/agency', requireAuth, (req, res) =>
       managerTitle: AGENCY.reviewerTitle,
       managerPhone: (process.env.AGENCY_MANAGER_PHONE || '').trim(),
       // Google Static Maps key for the satellite map on GPS photos (restrict it to the app in Google Cloud)
-      mapsKey: req.user.role === 'EXECUTIVE' ? (process.env.GOOGLE_MAPS_KEY || '').trim() : '',
+      mapsKey: APP_ROLES.includes(req.user.role) ? (process.env.GOOGLE_MAPS_KEY || '').trim() : '',
     },
   }),
 );
@@ -85,12 +86,12 @@ r.post(
   }),
 );
 
-// POST /api/auth/change-password   (admin / OL only — field executives' passwords are set by the admin)
+// POST /api/auth/change-password   (admin / OL only — app users' passwords are set by the admin)
 r.post(
   '/change-password',
   requireAuth,
   ah(async (req, res) => {
-    if (req.user.role === 'EXECUTIVE') throw new ApiError(403, 'Your password is managed by the admin. Contact the office to change it.');
+    if (APP_ROLES.includes(req.user.role)) throw new ApiError(403, 'Your password is managed by the admin. Contact the office to change it.');
     const { currentPassword, newPassword } = z
       .object({ currentPassword: z.string().min(1), newPassword: z.string().min(8, 'New password must be at least 8 characters') })
       .parse(req.body);

@@ -66,6 +66,8 @@ export const EXEC_TYPES = [
   { key: 'FIELD_OFFICER', label: 'Field officer' },
   { key: 'SAMPLER', label: 'Sampler' },
 ];
+// Operational lead login ID: a real email, or a company-style ID such as ops1@reliable or ops.hubli
+export const LOGIN_ID_RE = /^[a-z0-9](?:[a-z0-9._+-]*[a-z0-9])?(?:@[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)?$/i;
 export const SAMPLER_CATEGORIES = ['Full-time', 'Part-time'];
 export const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
 

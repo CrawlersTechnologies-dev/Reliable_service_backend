@@ -7,6 +7,7 @@ import morgan from 'morgan';
 import { env } from './config/env.js';
 import { requireAuth, requireRole } from './middleware/auth.js';
 import { errorHandler, notFoundHandler } from './middleware/errors.js';
+import { APP_ROLES } from './models/User.js';
 import authRoutes from './routes/auth.js';
 import bankRoutes from './routes/banks.js';
 import userRoutes from './routes/users.js';
@@ -55,8 +56,8 @@ export function createApp() {
   app.use('/api/attendance', panel, attendanceRoutes); // OL check-in / check-out
   app.use('/api/chat', panel, chatRoutes); // Discussion – Core chat
 
-  // Field executive mobile app
-  app.use('/api/executive', requireAuth, requireRole('EXECUTIVE'), executiveRoutes);
+  // Mobile app: field executives, and third persons for the cases shared with them
+  app.use('/api/executive', requireAuth, requireRole(...APP_ROLES), executiveRoutes);
 
   app.use(notFoundHandler);
   app.use(errorHandler);
