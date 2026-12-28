@@ -74,6 +74,7 @@ const users = [
   { id: 'u_admin', role: 'ADMIN', employeeId: 'ADM-001', name: 'Anjum Admin', email: 'admin@reliable.in', mobile: '9900000001', designation: 'Supervisor', status: 'Active', password: 'admin123' },
   { id: 'u_ol1', role: 'OL', employeeId: 'OL-001', name: 'Kavya Reddy', email: 'kavya@reliable.in', mobile: '9900000011', designation: 'Operations', doj: daysAgo(400), dob: dobIn(0, 29), pincode: '580020', bloodGroup: 'B+', salary: 32000, status: 'Active', password: 'ol123' },
   { id: 'u_ol2', role: 'OL', employeeId: 'OL-002', name: 'Imran Pasha', email: 'imran@reliable.in', mobile: '9900000012', designation: 'Operations', doj: daysAgo(200), dob: dobIn(40, 34), pincode: '585102', bloodGroup: 'O+', salary: 28000, status: 'Active', password: 'ol123' },
+  { id: 'u_tp1', role: 'THIRD_PERSON', employeeId: 'TP-001', name: 'Suresh Patil', email: 'suresh@example.com', mobile: '9741000101', designation: 'Third person', status: 'Active', password: 'tp123' },
 ];
 
 const executives = [

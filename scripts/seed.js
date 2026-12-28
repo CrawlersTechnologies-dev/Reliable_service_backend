@@ -45,7 +45,7 @@ async function loadDemo(admin) {
   if (env.isProd) throw new Error('Refusing to load demo data with NODE_ENV=production');
   await Promise.all([
     Bank.deleteMany({}),
-    User.deleteMany({ role: { $in: ['OL', 'EXECUTIVE'] } }),
+    User.deleteMany({ role: { $in: ['OL', 'EXECUTIVE', 'THIRD_PERSON'] } }),
     Case.deleteMany({}),
     LoginSession.deleteMany({}),
     SamplingEntry.deleteMany({}),
@@ -139,6 +139,7 @@ async function loadDemo(admin) {
   console.log(`Demo data loaded: ${seed.banks.length} banks, ${seed.users.length - 1} users, ${seed.cases.length} cases, ${seed.logins.length} app logins, ${seed.sampling.length} sampling entries`);
   console.log(`Demo OL login:        kavya@reliable.in / ${DEMO_PASSWORD}`);
   console.log(`Demo executive login: mahesh@reliable.in / ${DEMO_PASSWORD} (mobile app)`);
+  console.log(`Demo third person:    suresh@example.com / ${DEMO_PASSWORD} (mobile app)`);
 }
 
 await mongoose.connect(env.mongoUri);

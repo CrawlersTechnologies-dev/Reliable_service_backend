@@ -34,6 +34,15 @@ export function tatState({ deadlineAt, stopAt, now = Date.now() }) {
   return diff >= 0 ? 'IN_TAT' : 'OUT_OF_TAT';
 }
 
+// The one list a visit belongs to in the field app: TODO (green), OVERDUE (red), REWORK (blue) or DONE.
+// A visit still open after the day its case came in (IST) is overdue; each holiday gives one more day.
+const istDay = (d) => Math.floor((new Date(d).getTime() + 5.5 * HOUR) / (24 * HOUR));
+export function fieldList({ leg, createdAt, holidays = 0, now = Date.now() }) {
+  if (leg.status === 'SUBMITTED') return 'DONE';
+  if (leg.rework && !leg.rework.resolvedAt) return 'REWORK';
+  return istDay(now) > istDay(createdAt) + holidays ? 'OVERDUE' : 'TODO';
+}
+
 // Mongo filter for the panel's tabs.
 export function tabFilter(tab, now = new Date()) {
   switch (tab) {
